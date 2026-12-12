@@ -32,6 +32,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Analyzer Include="..\..\lib\CesiumLoader.Analyzers.dll" Condition="Exists('..\..\lib\CesiumLoader.Analyzers.dll')" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Update="WatchProbe.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

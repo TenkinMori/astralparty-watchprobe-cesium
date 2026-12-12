@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using CesiumLoader.SDK.Configuration;
 using CesiumLoader.SDK.Mods;
@@ -33,6 +34,16 @@ namespace WatchProbe
     /// </summary>
     public sealed class WatchProbeController : ModBase
     {
+        /// <summary>
+        /// 读 Unity 时钟的唯一入口。CESIUM004：Unity ECall 在 JIT 期抛的异常无法被同方法的 try/catch 捕获，
+        /// 所以把它拆进独立的 NoInlining 方法，任何 try 块里都只调用这里。
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static float Now()
+        {
+            return Time.realtimeSinceStartup;
+        }
+
         // ---------------- 配置键 ----------------
         private const string KeyFriend = "targetFriendId";
         private const string KeyInterval = "probeSeconds";
@@ -138,7 +149,7 @@ namespace WatchProbe
         private static FieldInfo Callback0Field;
 
         public override string Name { get { return "观战助手"; } }
-        public override string Version { get { return "2.8.1"; } }
+        public override string Version { get { return "2.9.0"; } }
         public override string Author { get { return "TenkinMori"; } }
         public override string Description
         {
@@ -174,7 +185,7 @@ namespace WatchProbe
 
         public override void OnUpdate()
         {
-            float now = Time.realtimeSinceStartup;
+            float now = Now();
 
             if (_spectateEnterAt > 0f && InBattleSceneNow())
             {
@@ -543,7 +554,7 @@ namespace WatchProbe
                     return;
                 }
 
-                float now = Time.realtimeSinceStartup;
+                float now = Now();
                 if (_spectatePending || now - _spectateAt < SpectateLockSeconds)
                 {
                     // 正在进观战，别叠加第二次
@@ -896,7 +907,7 @@ namespace WatchProbe
                 return false;
             }
 
-            if (_spectatePending || Time.realtimeSinceStartup - _spectateAt < SpectateLockSeconds)
+            if (_spectatePending || Now() - _spectateAt < SpectateLockSeconds)
             {
                 // 正在进观战，别叠加第二次
                 return true;
@@ -923,11 +934,11 @@ namespace WatchProbe
                 CallGameClick(context);
             };
             _deferredRoom = roomId;
-            _deferredAt = Time.realtimeSinceStartup;
+            _deferredAt = Now();
 
-            if (Time.realtimeSinceStartup - st.LastProbeAt > ProbeTtlSeconds)
+            if (Now() - st.LastProbeAt > ProbeTtlSeconds)
             {
-                st.LastProbeAt = Time.realtimeSinceStartup;
+                st.LastProbeAt = Now();
                 SendRefresh(roomId, st.ServerId, PendingList);
             }
 
@@ -997,8 +1008,8 @@ namespace WatchProbe
                 }
 
                 ClearProbes();
-                _spectateAt = Time.realtimeSinceStartup;
-                _spectateEnterAt = Time.realtimeSinceStartup;
+                _spectateAt = Now();
+                _spectateEnterAt = Now();
 
                 Emit("点「加入」→ 进观战：房间 " + st.RoomId + "，观战码 " + st.WatchCode
                     + "（第 " + st.Round + " 回合，" + st.Players + " 人）");
@@ -1102,7 +1113,7 @@ namespace WatchProbe
                 // 出错能看见），时序也回到之前能拿到回包的时机。
                 ClearProbes();
                 _awaitSpectateRoomId = roomId;
-                _awaitSpectateAt = Time.realtimeSinceStartup;
+                _awaitSpectateAt = Now();
                 int serverId = info.info == null ? 0 : info.info.RoomServerId;
                 EmitVerbose("已发出观战刷新请求（房间 " + roomId + "，server=" + serverId + "），回包由我们自己处理进对局");
                 if (!SendRefresh(roomId, serverId, PendingNone))
@@ -1151,7 +1162,7 @@ namespace WatchProbe
                 _pendingKind = kind;
                 _pendingRoom = roomId;
                 _pendingServer = serverId;
-                _pendingAt = Time.realtimeSinceStartup;
+                _pendingAt = Now();
                 if (kind == PendingList)
                 {
                     _awaiting[roomId] = _pendingAt;
@@ -1251,7 +1262,7 @@ namespace WatchProbe
                 WarnOnce("解析观战刷新回包失败：" + e.Message);
             }
 
-            if (!ours && _awaitSpectateRoomId != 0 && Time.realtimeSinceStartup - _awaitSpectateAt < 20f)
+            if (!ours && _awaitSpectateRoomId != 0 && Now() - _awaitSpectateAt < 20f)
             {
                 long want = _awaitSpectateRoomId;
                 _awaitSpectateRoomId = 0;
@@ -1637,7 +1648,7 @@ namespace WatchProbe
             bool wasStarted = st.Started;
             string oldCode = st.WatchCode ?? "";
 
-            st.LastProbeAt = Time.realtimeSinceStartup;
+            st.LastProbeAt = Now();
             st.Started = errId == 0 && running;
             st.WatchCode = code;
             if (room != null)
@@ -1724,9 +1735,9 @@ namespace WatchProbe
                 FriendData target = PickTarget(gm.friend);
                 if (target == null)
                 {
-                    if (Time.realtimeSinceStartup >= _nextNoFriendLogAt)
+                    if (Now() >= _nextNoFriendLogAt)
                     {
-                        _nextNoFriendLogAt = Time.realtimeSinceStartup + 15f;
+                        _nextNoFriendLogAt = Now() + 15f;
                         Emit("好友列表里暂时没有还在对局中的好友（先在游戏里打开好友列表刷新一下）");
                     }
                     return;
@@ -1936,7 +1947,7 @@ namespace WatchProbe
                 {
                     return;
                 }
-                _lastExitAt = Time.realtimeSinceStartup;
+                _lastExitAt = Now();
                 net.RPC.WatchExitRoomC2S.WatchExitRoomC2SCall(new WatchExitRoomC2S());
                 EmitVerbose("已退订观战推送（" + why + "）");
             }
@@ -1950,7 +1961,7 @@ namespace WatchProbe
         {
             // 自己发的退出（isDispatch=false）别让官方处理器接手：
             // 官方那条分支会把房间信息清掉并结束对局界面。
-            bool mine = !isDispatch && Time.realtimeSinceStartup - _lastExitAt < 30f;
+            bool mine = !isDispatch && Now() - _lastExitAt < 30f;
             if (mine)
             {
                 EmitVerbose("观战退订回包 err=" + errId);
@@ -2023,7 +2034,7 @@ namespace WatchProbe
         /// <summary>是否正处在「点了加入 → 还没进到对局场景」这段窗口里。</summary>
         private bool SpectateEntering()
         {
-            return _spectateEnterAt > 0f && Time.realtimeSinceStartup - _spectateEnterAt < SpectateEnterWindowSeconds;
+            return _spectateEnterAt > 0f && Now() - _spectateEnterAt < SpectateEnterWindowSeconds;
         }
 
         private async UniTask OnRoundStartS2C(RoundStartS2C model, int errId, bool isDispatch)
@@ -2033,9 +2044,9 @@ namespace WatchProbe
                 // 不在房间里，官方那条 await WaitUntil(clientFinishReady) 永远不会满足，
                 // 推送队列就再也出不了队（游戏看起来像卡死）。这里直接丢掉。
                 _droppedRoundStarts++;
-                if (Time.realtimeSinceStartup >= _nextRoundStartWarnAt)
+                if (Now() >= _nextRoundStartWarnAt)
                 {
-                    _nextRoundStartWarnAt = Time.realtimeSinceStartup + 10f;
+                    _nextRoundStartWarnAt = Now() + 10f;
                     Emit("丢弃了不在对局时收到的回合开始推送（累计 " + _droppedRoundStarts
                         + " 条），否则会把推送队列卡死");
                 }

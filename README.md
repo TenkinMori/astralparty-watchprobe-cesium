@@ -64,6 +64,19 @@ CesiumLoader 插件。**已经开局的房间，点「加入」就直接进观�
 - 点没开局的房间会有最多约 2 秒的等待（等探测回包）；超时就按官方逻辑放行，不会把点击吞掉。
 - 想停就在加载器里关掉这个插件。
 
+## 构建
+
+需要 .NET SDK（本仓库用 9.0.305 验证）。
+
+```powershell
+dotnet build src/WatchProbe/WatchProbe.csproj -c Release -t:Rebuild
+powershell -NoProfile -File .\build.ps1     # 或手动 Copy-Item + Compress-Archive 打 zip
+```
+
+工程里挂了 CesiumLoader 官方的静态分析器（`lib/CesiumLoader.Analyzers.dll`，CESIUM001–005），提交前请确认构建输出为 0 警告 0 错误。当前 `dotnet build` 走的就是分析器检查，等价于 `apcsm check`；官方 apcsm CLI 本身是 net10.0 目标，需要 .NET 10 运行时才能安装，本机没有装。
+
+Unity 的 ECall（`Time.realtimeSinceStartup` 等）统一走 `Now()` 这个 `[MethodImpl(MethodImplOptions.NoInlining)]` 包装，避免 CESIUM004：ECall 在 JIT 期抛的异常无法被同方法的 try/catch 捕获。
+
 ## 许可
 
 MIT。
