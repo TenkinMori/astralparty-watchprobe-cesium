@@ -149,7 +149,7 @@ namespace WatchProbe
         private static FieldInfo Callback0Field;
 
         public override string Name { get { return "观战助手"; } }
-        public override string Version { get { return "2.9.0"; } }
+        public override string Version { get { return "2.9.1"; } }
         public override string Author { get { return "TenkinMori"; } }
         public override string Description
         {
@@ -196,6 +196,7 @@ namespace WatchProbe
             {
                 long lost = _awaitSpectateRoomId;
                 _awaitSpectateRoomId = 0;
+                SetPushRelease(false, "观战刷新超时");
                 Emit("观战刷新回包 20 秒没到（房间 " + lost + "），放弃进对局");
                 ShowTip(11079);
             }
@@ -1047,6 +1048,9 @@ namespace WatchProbe
                     return;
                 }
 
+                // 官方 watch join 一回包，客户端就已经在「房间进行中」里了，服务端紧接着就推 1002；
+                // 这里立刻放行队列，等真的进了对局再收回（BattleStart 会自己置回 true）。
+                SetPushRelease(true, "已加入观战房间");
                 EmitVerbose("观战校验通过（房间 " + roomId + "），准备进对局");
                 EnterWatchRoom(roomId);
             }
@@ -1111,6 +1115,15 @@ namespace WatchProbe
                 // 再发包，预加载里任何一步抛异常，那个包就被静默吞掉了 —— 实测表现就是「请求发出去了，
                 // 回包 20 秒没到」。所以这里自己直发，资源预加载统一放到 EnterBattleAsSpectator 里（await 的，
                 // 出错能看见），时序也回到之前能拿到回包的时机。
+                // 进观战的死结：官方 watch join 已经把我们放进「房间进行中」，服务端随后就开始推
+                // 1002 预判行动；官方处理器 await ActionListener.WaitUntil(clientFinishReady)，
+                // 而这个字段要等 BattleStart 跑完才为 true —— 回包排在推送后面，BattleStart 永远等不到，
+                // 于是推送队列（25 条）和 5194 请求一起卡死。
+                // 官方重连（RoomLogic.SyncRunningGame）就是这么破的：进对局前先自己控制这个开关。
+                // 这里先把「本次对局资源已就绪」提前置真，让那条 await 立刻放行、队列排空；
+                // 此时还不在 Battle 场景，动作会被 ActionListener 直接丢弃，不会去碰没建好的界面。
+                SetPushRelease(true, "进观战");
+
                 ClearProbes();
                 _awaitSpectateRoomId = roomId;
                 _awaitSpectateAt = Now();
@@ -1120,6 +1133,7 @@ namespace WatchProbe
                 {
                     _awaitSpectateRoomId = 0;
                     _spectatePending = false;
+                    SetPushRelease(false, "观战刷新发送失败");
                     Emit("观战刷新请求发送失败（房间 " + roomId + "）");
                     ShowTip(11079);
                     return;
@@ -1131,6 +1145,34 @@ namespace WatchProbe
                 _spectatePending = false;
                 Emit("进观战失败：" + e.Message);
                 SendWatchExit("进观战异常");
+            }
+        }
+
+        /// <summary>
+        /// 提前放行 / 收回 ActionListener 那条 await clientFinishReady 的推送队列。
+        /// 官方重连（RoomLogic.SyncRunningGame）就是这么自己开关这个字段的；我们只在
+        /// 「已发观战刷新、等回包」这段窗口里临时放行，失败或超时一定要收回，
+        /// 否则大厅里收到推送会被当成「对局中」直接处理。
+        /// </summary>
+        private void SetPushRelease(bool value, string why)
+        {
+            try
+            {
+                GameLogicManager gm = SimpleSingletonProvider<GameLogicManager>.inst;
+                if (gm == null || gm.battle == null)
+                {
+                    return;
+                }
+                if (gm.battle.clientFinishReady == value)
+                {
+                    return;
+                }
+                gm.battle.clientFinishReady = value;
+                EmitVerbose((value ? "已提前放行推送队列" : "已收回推送放行") + "（" + why + "）");
+            }
+            catch (Exception e)
+            {
+                WarnOnce("切换推送放行失败：" + e.Message);
             }
         }
 
@@ -1308,6 +1350,10 @@ namespace WatchProbe
 
                 GameLogicManager gm = SimpleSingletonProvider<GameLogicManager>.inst;
                 EmitVerbose("收到观战房间数据：房间 " + model.Room.Id + "，玩家 " + model.Room.Players.Count + " 人，开始进对局");
+
+                // 和官方重连一致：加载期间先关掉，之后到达的推送就排队等 BattleStart 结束再处理，
+                // 不会在场景还没建好的时候跑动作逻辑；BattleStart 结束时官方会自己置回 true。
+                SetPushRelease(false, "开始加载对局");
 
                 try
                 {
@@ -2068,6 +2114,7 @@ namespace WatchProbe
 
             await UniTask.CompletedTask;
         }
+
 
         // =====================================================================
         // 配置 / 输出

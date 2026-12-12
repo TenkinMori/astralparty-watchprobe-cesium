@@ -1,1 +1,1 @@
-{"id":"WatchProbe","name":"观战助手","version": "2.9.0","author":"TenkinMori","description":"已经开局的房间，点「加入」直接进观战（房间列表和好友列表都行），进对局不会卡住。","permissions":2577,"sdkVersion":"3.1.1","dependencies":[],"enabled":true,"platforms":["windows"]}
+{"id":"WatchProbe","name":"观战助手","version": "2.9.1","author":"TenkinMori","description":"已经开局的房间，点「加入」直接进观战（房间列表和好友列表都行），进对局不会卡住。","permissions":2577,"sdkVersion":"3.1.1","dependencies":[],"enabled":true,"platforms":["windows"]}

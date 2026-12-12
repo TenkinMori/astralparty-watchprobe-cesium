@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$ver = '2.9.0'
+$ver = '2.9.1'
 $modId = 'WatchProbe'
 
 dotnet build "$root\src\$modId" -c Release -v q --nologo
