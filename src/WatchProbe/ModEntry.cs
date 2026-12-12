@@ -138,7 +138,7 @@ namespace WatchProbe
         private static FieldInfo Callback0Field;
 
         public override string Name { get { return "观战助手"; } }
-        public override string Version { get { return "2.8.0"; } }
+        public override string Version { get { return "2.8.1"; } }
         public override string Author { get { return "TenkinMori"; } }
         public override string Description
         {
