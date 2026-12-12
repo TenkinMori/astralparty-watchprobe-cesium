@@ -1,0 +1,1 @@
+{"id":"WatchProbe","name":"观战码探针","version":"1.0.0","author":"TenkinMori","description":"试验用探针：对好友所在房间发观战刷新，把回包里的观战码记到 mods/WatchProbe/out。","permissions":2577,"sdkVersion":"3.1.1","dependencies":[],"enabled":true,"platforms":["windows"]}
