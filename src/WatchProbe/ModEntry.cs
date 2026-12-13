@@ -77,14 +77,22 @@ namespace WatchProbe
         private bool _verbose;
 
         // ---------------- 回包钩子 ----------------
+        private WatchRefreshRoomStateS2CRPC _refreshRpc;
+        private WatchJoinRoomS2CRPC _joinRpc;
+        private WatchExitRoomS2CRPC _exitRpc;
+        private RoundStartS2CRPC _roundStartRpc;
         private WatchRefreshRoomStateS2CRPC.OnWatchRefreshRoomStateS2CServerDelegate _ourRefresh;
         private WatchJoinRoomS2CRPC.OnWatchJoinRoomS2CServerDelegate _ourJoin;
         private WatchExitRoomS2CRPC.OnWatchExitRoomS2CServerDelegate _ourExit;
         private RoundStartS2CRPC.OnRoundStartS2CServerDelegate _ourRoundStart;
-        private WatchRefreshRoomStateS2CRPC.OnWatchRefreshRoomStateS2CServerDelegate _innerRefresh;
-        private WatchJoinRoomS2CRPC.OnWatchJoinRoomS2CServerDelegate _innerJoin;
-        private WatchExitRoomS2CRPC.OnWatchExitRoomS2CServerDelegate _innerExit;
-        private RoundStartS2CRPC.OnRoundStartS2CServerDelegate _innerRoundStart;
+        private WatchRefreshRoomStateS2CRPC.OnWatchRefreshRoomStateS2CServerDelegate _prevRefresh;
+        private WatchJoinRoomS2CRPC.OnWatchJoinRoomS2CServerDelegate _prevJoin;
+        private WatchExitRoomS2CRPC.OnWatchExitRoomS2CServerDelegate _prevExit;
+        private RoundStartS2CRPC.OnRoundStartS2CServerDelegate _prevRoundStart;
+        private Delegate _lastSeenRefresh;
+        private Delegate _lastSeenJoin;
+        private Delegate _lastSeenExit;
+        private Delegate _lastSeenRoundStart;
         // ---------------- 计时 ----------------
         private float _nextInstallAt;
         private float _nextScanAt;
@@ -162,10 +170,6 @@ namespace WatchProbe
 
         public override void OnInitialize()
         {
-            _ourRefresh = new WatchRefreshRoomStateS2CRPC.OnWatchRefreshRoomStateS2CServerDelegate(OnRefreshS2C);
-            _ourJoin = new WatchJoinRoomS2CRPC.OnWatchJoinRoomS2CServerDelegate(OnJoinS2C);
-            _ourExit = new WatchExitRoomS2CRPC.OnWatchExitRoomS2CServerDelegate(OnExitS2C);
-            _ourRoundStart = new RoundStartS2CRPC.OnRoundStartS2CServerDelegate(OnRoundStartS2C);
             _ourClickListener = new EventCallback1(OnRoomListClick);
             _friendItemRenderer = new ListItemRenderer(OnFriendItemRendered);
 
@@ -175,6 +179,48 @@ namespace WatchProbe
 
             Emit("观战助手启动：已开局房间点加入→观战=" + (_watchFromList ? "开" : "关")
                 + "（房间列表 + 好友列表），好友探针=" + (_autoProbe ? "开" : "关"));
+        }
+
+        public override void OnUnload()
+        {
+            try
+            {
+                if (_refreshRpc != null && ReferenceEquals(_refreshRpc.OnWatchRefreshRoomStateS2CServerCallBackAsync, _ourRefresh))
+                {
+                    _refreshRpc.OnWatchRefreshRoomStateS2CServerCallBackAsync = _prevRefresh;
+                }
+                if (_joinRpc != null && ReferenceEquals(_joinRpc.OnWatchJoinRoomS2CServerCallBackAsync, _ourJoin))
+                {
+                    _joinRpc.OnWatchJoinRoomS2CServerCallBackAsync = _prevJoin;
+                }
+                if (_exitRpc != null && ReferenceEquals(_exitRpc.OnWatchExitRoomS2CServerCallBackAsync, _ourExit))
+                {
+                    _exitRpc.OnWatchExitRoomS2CServerCallBackAsync = _prevExit;
+                }
+                if (_roundStartRpc != null && ReferenceEquals(_roundStartRpc.OnRoundStartS2CServerCallBackAsync, _ourRoundStart))
+                {
+                    _roundStartRpc.OnRoundStartS2CServerCallBackAsync = _prevRoundStart;
+                }
+            }
+            catch (Exception)
+            {
+            }
+            _refreshRpc = null;
+            _joinRpc = null;
+            _exitRpc = null;
+            _roundStartRpc = null;
+            _ourRefresh = null;
+            _ourJoin = null;
+            _ourExit = null;
+            _ourRoundStart = null;
+            _prevRefresh = null;
+            _prevJoin = null;
+            _prevExit = null;
+            _prevRoundStart = null;
+            _lastSeenRefresh = null;
+            _lastSeenJoin = null;
+            _lastSeenExit = null;
+            _lastSeenRoundStart = null;
         }
 
         public override void OnConfigChanged()
@@ -1285,7 +1331,11 @@ namespace WatchProbe
 
         // ---------------- 回包 ----------------
 
-        private async UniTask OnRefreshS2C(WatchRefreshRoomStateS2C model, int errId, bool isDispatch)
+        private async UniTask OnRefreshS2C(
+            WatchRefreshRoomStateS2C model,
+            int errId,
+            bool isDispatch,
+            WatchRefreshRoomStateS2CRPC.OnWatchRefreshRoomStateS2CServerDelegate inner)
         {
             bool ours = false;
 
@@ -1313,11 +1363,11 @@ namespace WatchProbe
                 return;
             }
 
-            if (!ours && _innerRefresh != null && !ReferenceEquals(_innerRefresh, _ourRefresh))
+            if (!ours && inner != null)
             {
                 try
                 {
-                    await _innerRefresh(model, errId, isDispatch);
+                    await inner(model, errId, isDispatch);
                 }
                 catch (Exception e)
                 {
@@ -1891,6 +1941,114 @@ namespace WatchProbe
         // 回包钩子安装
         // =====================================================================
 
+        private static bool IsHookPresent(Delegate current, Delegate installed, ref Delegate lastSeen)
+        {
+            if (installed == null)
+            {
+                return false;
+            }
+            if (ReferenceEquals(current, installed) || (lastSeen != null && ReferenceEquals(current, lastSeen)))
+            {
+                return true;
+            }
+            if (current != null && DelegateContains(current, installed))
+            {
+                lastSeen = current;
+                return true;
+            }
+            return false;
+        }
+
+        private static bool DelegateContains(Delegate root, Delegate sought)
+        {
+            if (root == null || sought == null)
+            {
+                return false;
+            }
+            List<object> visited = new List<object>(8);
+            return DelegateContainsCore(root, sought, 0, visited);
+        }
+
+        private static bool DelegateContainsCore(Delegate current, Delegate sought, int depth, List<object> visited)
+        {
+            if (current == null)
+            {
+                return false;
+            }
+            if (ReferenceEquals(current, sought) || current.Equals(sought))
+            {
+                return true;
+            }
+            if (depth >= 8 || VisitedContains(visited, current))
+            {
+                return false;
+            }
+            visited.Add(current);
+
+            try
+            {
+                Delegate[] list = current.GetInvocationList();
+                if (list != null)
+                {
+                    for (int i = 0; i < list.Length; i++)
+                    {
+                        Delegate item = list[i];
+                        if (item == null)
+                        {
+                            continue;
+                        }
+                        if (ReferenceEquals(item, sought) || item.Equals(sought))
+                        {
+                            return true;
+                        }
+                        object target = item.Target;
+                        if (target == null || VisitedContains(visited, target))
+                        {
+                            continue;
+                        }
+                        visited.Add(target);
+
+                        for (Type t = target.GetType(); t != null && t != typeof(object); t = t.BaseType)
+                        {
+                            FieldInfo[] fields = t.GetFields(
+                                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                            for (int j = 0; j < fields.Length; j++)
+                            {
+                                FieldInfo field = fields[j];
+                                if (!typeof(Delegate).IsAssignableFrom(field.FieldType)
+                                    && field.FieldType != typeof(object))
+                                {
+                                    continue;
+                                }
+                                object value = field.GetValue(target);
+                                if (value is Delegate nested && DelegateContainsCore(nested, sought, depth + 1, visited))
+                                {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            return false;
+        }
+
+        private static bool VisitedContains(List<object> visited, object obj)
+        {
+            for (int i = 0; i < visited.Count; i++)
+            {
+                if (ReferenceEquals(visited[i], obj))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private void TryInstall()
         {
             try
@@ -1902,47 +2060,55 @@ namespace WatchProbe
                 }
 
                 WatchRefreshRoomStateS2CRPC refresh = net.RPC.WatchRefreshRoomStateS2C;
-                if (refresh != null && !object.Equals(refresh.OnWatchRefreshRoomStateS2CServerCallBackAsync, _ourRefresh))
+                if (refresh != null && !IsHookPresent(refresh.OnWatchRefreshRoomStateS2CServerCallBackAsync, _ourRefresh, ref _lastSeenRefresh))
                 {
-                    WatchRefreshRoomStateS2CRPC.OnWatchRefreshRoomStateS2CServerDelegate cur = refresh.OnWatchRefreshRoomStateS2CServerCallBackAsync;
-                    if (cur != null)
-                    {
-                        _innerRefresh = cur;
-                    }
-                    refresh.OnWatchRefreshRoomStateS2CServerCallBackAsync = _ourRefresh;
+                    WatchRefreshRoomStateS2CRPC.OnWatchRefreshRoomStateS2CServerDelegate prev = refresh.OnWatchRefreshRoomStateS2CServerCallBackAsync;
+                    WatchRefreshRoomStateS2CRPC.OnWatchRefreshRoomStateS2CServerDelegate wrapped =
+                        (model, errId, isDispatch) => OnRefreshS2C(model, errId, isDispatch, prev);
+                    _refreshRpc = refresh;
+                    _prevRefresh = prev;
+                    _ourRefresh = wrapped;
+                    _lastSeenRefresh = wrapped;
+                    refresh.OnWatchRefreshRoomStateS2CServerCallBackAsync = wrapped;
                 }
 
                 WatchJoinRoomS2CRPC join = net.RPC.WatchJoinRoomS2C;
-                if (join != null && !object.Equals(join.OnWatchJoinRoomS2CServerCallBackAsync, _ourJoin))
+                if (join != null && !IsHookPresent(join.OnWatchJoinRoomS2CServerCallBackAsync, _ourJoin, ref _lastSeenJoin))
                 {
-                    WatchJoinRoomS2CRPC.OnWatchJoinRoomS2CServerDelegate cur = join.OnWatchJoinRoomS2CServerCallBackAsync;
-                    if (cur != null)
-                    {
-                        _innerJoin = cur;
-                    }
-                    join.OnWatchJoinRoomS2CServerCallBackAsync = _ourJoin;
+                    WatchJoinRoomS2CRPC.OnWatchJoinRoomS2CServerDelegate prev = join.OnWatchJoinRoomS2CServerCallBackAsync;
+                    WatchJoinRoomS2CRPC.OnWatchJoinRoomS2CServerDelegate wrapped =
+                        (model, errId, isDispatch) => OnJoinS2C(model, errId, isDispatch, prev);
+                    _joinRpc = join;
+                    _prevJoin = prev;
+                    _ourJoin = wrapped;
+                    _lastSeenJoin = wrapped;
+                    join.OnWatchJoinRoomS2CServerCallBackAsync = wrapped;
                 }
 
                 WatchExitRoomS2CRPC exit = net.RPC.WatchExitRoomS2C;
-                if (exit != null && !object.Equals(exit.OnWatchExitRoomS2CServerCallBackAsync, _ourExit))
+                if (exit != null && !IsHookPresent(exit.OnWatchExitRoomS2CServerCallBackAsync, _ourExit, ref _lastSeenExit))
                 {
-                    WatchExitRoomS2CRPC.OnWatchExitRoomS2CServerDelegate cur = exit.OnWatchExitRoomS2CServerCallBackAsync;
-                    if (cur != null)
-                    {
-                        _innerExit = cur;
-                    }
-                    exit.OnWatchExitRoomS2CServerCallBackAsync = _ourExit;
+                    WatchExitRoomS2CRPC.OnWatchExitRoomS2CServerDelegate prev = exit.OnWatchExitRoomS2CServerCallBackAsync;
+                    WatchExitRoomS2CRPC.OnWatchExitRoomS2CServerDelegate wrapped =
+                        (model, errId, isDispatch) => OnExitS2C(model, errId, isDispatch, prev);
+                    _exitRpc = exit;
+                    _prevExit = prev;
+                    _ourExit = wrapped;
+                    _lastSeenExit = wrapped;
+                    exit.OnWatchExitRoomS2CServerCallBackAsync = wrapped;
                 }
 
                 RoundStartS2CRPC roundStart = net.RPC.RoundStartS2C;
-                if (roundStart != null && !object.Equals(roundStart.OnRoundStartS2CServerCallBackAsync, _ourRoundStart))
+                if (roundStart != null && !IsHookPresent(roundStart.OnRoundStartS2CServerCallBackAsync, _ourRoundStart, ref _lastSeenRoundStart))
                 {
-                    RoundStartS2CRPC.OnRoundStartS2CServerDelegate cur = roundStart.OnRoundStartS2CServerCallBackAsync;
-                    if (cur != null)
-                    {
-                        _innerRoundStart = cur;
-                    }
-                    roundStart.OnRoundStartS2CServerCallBackAsync = _ourRoundStart;
+                    RoundStartS2CRPC.OnRoundStartS2CServerDelegate prev = roundStart.OnRoundStartS2CServerCallBackAsync;
+                    RoundStartS2CRPC.OnRoundStartS2CServerDelegate wrapped =
+                        (model, errId, isDispatch) => OnRoundStartS2C(model, errId, isDispatch, prev);
+                    _roundStartRpc = roundStart;
+                    _prevRoundStart = prev;
+                    _ourRoundStart = wrapped;
+                    _lastSeenRoundStart = wrapped;
+                    roundStart.OnRoundStartS2CServerCallBackAsync = wrapped;
                 }
 
             }
@@ -1952,7 +2118,11 @@ namespace WatchProbe
             }
         }
 
-        private async UniTask OnJoinS2C(WatchJoinRoomS2C model, int errId, bool isDispatch)
+        private async UniTask OnJoinS2C(
+            WatchJoinRoomS2C model,
+            int errId,
+            bool isDispatch,
+            WatchJoinRoomS2CRPC.OnWatchJoinRoomS2CServerDelegate inner)
         {
             try
             {
@@ -1965,11 +2135,11 @@ namespace WatchProbe
             {
             }
 
-            if (_innerJoin != null && !ReferenceEquals(_innerJoin, _ourJoin))
+            if (inner != null)
             {
                 try
                 {
-                    await _innerJoin(model, errId, isDispatch);
+                    await inner(model, errId, isDispatch);
                 }
                 catch (Exception e)
                 {
@@ -2003,7 +2173,11 @@ namespace WatchProbe
             }
         }
 
-        private async UniTask OnExitS2C(WatchExitRoomS2C model, int errId, bool isDispatch)
+        private async UniTask OnExitS2C(
+            WatchExitRoomS2C model,
+            int errId,
+            bool isDispatch,
+            WatchExitRoomS2CRPC.OnWatchExitRoomS2CServerDelegate inner)
         {
             // 自己发的退出（isDispatch=false）别让官方处理器接手：
             // 官方那条分支会把房间信息清掉并结束对局界面。
@@ -2015,11 +2189,11 @@ namespace WatchProbe
                 return;
             }
 
-            if (_innerExit != null && !ReferenceEquals(_innerExit, _ourExit))
+            if (inner != null)
             {
                 try
                 {
-                    await _innerExit(model, errId, isDispatch);
+                    await inner(model, errId, isDispatch);
                 }
                 catch (Exception e)
                 {
@@ -2083,7 +2257,11 @@ namespace WatchProbe
             return _spectateEnterAt > 0f && Now() - _spectateEnterAt < SpectateEnterWindowSeconds;
         }
 
-        private async UniTask OnRoundStartS2C(RoundStartS2C model, int errId, bool isDispatch)
+        private async UniTask OnRoundStartS2C(
+            RoundStartS2C model,
+            int errId,
+            bool isDispatch,
+            RoundStartS2CRPC.OnRoundStartS2CServerDelegate inner)
         {
             if (!InRoomOrBattle() || (SpectateEntering() && !InBattleSceneNow()))
             {
@@ -2100,11 +2278,11 @@ namespace WatchProbe
                 return;
             }
 
-            if (_innerRoundStart != null && !ReferenceEquals(_innerRoundStart, _ourRoundStart))
+            if (inner != null)
             {
                 try
                 {
-                    await _innerRoundStart(model, errId, isDispatch);
+                    await inner(model, errId, isDispatch);
                 }
                 catch (Exception e)
                 {
