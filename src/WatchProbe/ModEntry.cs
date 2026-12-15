@@ -55,7 +55,10 @@ namespace WatchProbe
         // ---------------- 常量 ----------------
         private const float ProbeTimeoutSeconds = 8f;
         private const float ClickProbeTimeoutSeconds = 2.5f;
-        private const float ProbeTtlSeconds = 12f;
+        // 探测结论的有效期：超过这么久，之前「探过但没开局」或「已开局」的缓存都不再可信，点加入时重新探一次
+        private const float ProbeFreshSeconds = 3f;
+        // 同一房间两次探测的最短间隔，避免连点刷包
+        private const float ProbeRetrySeconds = 2f;
         private const float AwaitingExpireSeconds = 60f;
         private const float ScanIntervalSeconds = 0.25f;
         private const float HookCheckSeconds = 0.5f;
@@ -157,7 +160,7 @@ namespace WatchProbe
         private static FieldInfo Callback0Field;
 
         public override string Name { get { return "观战助手"; } }
-        public override string Version { get { return "2.9.2"; } }
+        public override string Version { get { return "2.9.3"; } }
         public override string Author { get { return "TenkinMori"; } }
         public override string Description
         {
@@ -618,7 +621,8 @@ namespace WatchProbe
                 FriendData fd;
                 if (!gm.friend.TryGetFriendData(playerId, out fd) || fd == null || fd.roomInfo == null)
                 {
-                    // 这个好友现在不在房间里：什么都别做，不要把旧房间的点击放出去
+                    // 拿不到房间信息（好友刚离开房间等）：不能吞掉这次点击，交回游戏原本的「加入房间」逻辑
+                    CallFriendFallback(fallback);
                     return;
                 }
 
@@ -630,16 +634,17 @@ namespace WatchProbe
                 }
 
                 RoomProbeState st = GetState(roomId);
-                if (st.Started && !string.IsNullOrEmpty(st.WatchCode))
+                bool fresh = now - st.LastProbeAt < ProbeFreshSeconds;
+                if (fresh && st.Started && !string.IsNullOrEmpty(st.WatchCode))
                 {
                     Emit("好友 " + playerId + " 的房间 " + roomId + " 已开局（第 " + st.Round + " 回合），直接进观战");
                     PlaySpectate(st);
                     return;
                 }
 
-                if (st.Probed)
+                if (fresh && st.Probed)
                 {
-                    // 探明确实没开局：交回游戏原本的「加入房间」
+                    // 最近刚探明确实没开局：交回游戏原本的「加入房间」
                     CallFriendFallback(fallback);
                     return;
                 }
@@ -651,7 +656,7 @@ namespace WatchProbe
                 _deferredRoom = roomId;
                 _deferredAt = now;
 
-                if (now - st.LastProbeAt > ProbeTtlSeconds)
+                if (now - st.LastProbeAt > ProbeRetrySeconds)
                 {
                     st.LastProbeAt = now;
                     SendRefresh(roomId, serverId, PendingList);
@@ -961,16 +966,18 @@ namespace WatchProbe
             }
 
             RoomProbeState st = GetState(roomId);
-            if (st.Started && !string.IsNullOrEmpty(st.WatchCode))
+            float now = Now();
+            bool fresh = now - st.LastProbeAt < ProbeFreshSeconds;
+            if (fresh && st.Started && !string.IsNullOrEmpty(st.WatchCode))
             {
                 ClickAnim(item);
                 PlaySpectate(st);
                 return true;
             }
 
-            if (st.Probed)
+            if (fresh && st.Probed)
             {
-                // 已经探明确实没开局：交回游戏原本的「加入房间」
+                // 最近刚探明确实没开局：交回游戏原本的「加入房间」
                 return false;
             }
 
@@ -981,11 +988,11 @@ namespace WatchProbe
                 CallGameClick(context);
             };
             _deferredRoom = roomId;
-            _deferredAt = Now();
+            _deferredAt = now;
 
-            if (Now() - st.LastProbeAt > ProbeTtlSeconds)
+            if (now - st.LastProbeAt > ProbeRetrySeconds)
             {
-                st.LastProbeAt = Now();
+                st.LastProbeAt = now;
                 SendRefresh(roomId, st.ServerId, PendingList);
             }
 
